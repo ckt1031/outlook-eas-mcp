@@ -22,7 +22,7 @@ policies may still restrict access.
 
 ## Setup
 
-Run these commands from the project folder with `uv`.
+Sign in once from the project folder with `uv`.
 
 1. Sign in to Outlook.
 
@@ -41,6 +41,31 @@ If no keyring is available, it asks before saving the token as plain text in `.e
 
 The server checks `OUTLOOK_MICROSOFT_REFRESH_TOKEN` in your environment first,
 then the system keyring, then `.env`.
+
+## Add Outlook to a local agent
+
+If your agent uses `mcpServers`, add this to its JSON config.
+Replace `/path/to/outlook-eas-mcp` with the full path to the project folder.
+
+```json
+{
+  "mcpServers": {
+    "outlook": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/path/to/outlook-eas-mcp",
+        "run",
+        "--locked",
+        "outlook-eas-mcp"
+      ]
+    }
+  }
+}
+```
+
+If you already have an `mcpServers` section, add only the `outlook` entry.
+Restart your agent. It starts the server over stdio using your saved sign-in.
 
 ## Tools
 
