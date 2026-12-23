@@ -4,7 +4,6 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from outlook_eas_mcp.auth import load_credentials
 from outlook_eas_mcp.eas import attachments, drafts, messages, send
 from outlook_eas_mcp.eas.session import ActiveSyncSession
 from outlook_eas_mcp.graph import GraphClient
@@ -309,6 +308,4 @@ async def outlook_send_email(
 
 
 def main() -> None:
-
-    load_credentials()
     mcp.run(transport="stdio")

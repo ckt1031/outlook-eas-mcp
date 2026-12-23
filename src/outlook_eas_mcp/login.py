@@ -2,7 +2,6 @@ import asyncio
 from urllib.parse import parse_qsl, urlsplit
 
 import pyperclip
-from dotenv import set_key
 from loguru import logger
 
 from outlook_eas_mcp.auth import (
@@ -10,9 +9,9 @@ from outlook_eas_mcp.auth import (
     MS_CLIENT_ID,
     MS_GRAPH_AUTH_SCOPES,
     MS_REDIRECT_URI,
-    TOKEN_KEY,
     build_public_client_application,
 )
+from outlook_eas_mcp.credentials import save_login_token
 from outlook_eas_mcp.eas.session import ActiveSyncSession
 from outlook_eas_mcp.graph import GraphClient
 
@@ -89,5 +88,4 @@ if __name__ == "__main__":
     logger.info("Verifying Graph and ActiveSync access tokens with their APIs...")
     asyncio.run(_verify_access_tokens(graph_access_token, activesync_access_token))
 
-    set_key(".env", TOKEN_KEY, refresh_token)
-    logger.success("Saved the verified refresh token to .env")
+    save_login_token(refresh_token)

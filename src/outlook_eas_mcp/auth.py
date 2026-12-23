@@ -1,17 +1,15 @@
-import os
 import time
-from pathlib import Path
 from threading import Lock
 from typing import ClassVar
 
 import jwt
 import requests
-from dotenv import load_dotenv, set_key
 from msal import PublicClientApplication
 from requests.adapters import HTTPAdapter
 
-TOKEN_KEY = "OUTLOOK_MICROSOFT_REFRESH_TOKEN"
-_token_file: Path | None = None
+from outlook_eas_mcp.credentials import RefreshTokenStore
+
+_token_store = RefreshTokenStore()
 
 
 # App name: Outlook Mobile
@@ -43,22 +41,6 @@ def build_public_client_application(*, client_id: str) -> PublicClientApplicatio
         authority="https://login.microsoftonline.com/common",
         http_client=session,
     )
-
-
-def load_credentials() -> None:
-    """Persist rotation only when this server loaded the token from .env."""
-    global _token_file
-    path = Path.cwd() / ".env"
-    if TOKEN_KEY not in os.environ and path.is_file():
-        load_dotenv(path)
-        if os.getenv(TOKEN_KEY):
-            _token_file = path
-
-
-def save_refresh_token(token: str) -> None:
-    os.environ[TOKEN_KEY] = token
-    if _token_file is not None:
-        set_key(_token_file, TOKEN_KEY, token)
 
 
 def _verify_access_token_audience(
@@ -100,12 +82,7 @@ class RefreshTokenCredential:
             if cached_token and time.time() < cached_token[1]:
                 return cached_token[0]
 
-            refresh_token = os.getenv(TOKEN_KEY)
-            if not refresh_token:
-                raise RuntimeError(
-                    "Missing OUTLOOK_MICROSOFT_REFRESH_TOKEN credential."
-                )
-
+            refresh_token = _token_store.load()
             result = self.app.acquire_token_by_refresh_token(
                 refresh_token=refresh_token,
                 scopes=list(self.scopes),
@@ -118,7 +95,7 @@ class RefreshTokenCredential:
 
             # Update refresh token
             if new_refresh_token := result.get("refresh_token"):
-                save_refresh_token(new_refresh_token)
+                _token_store.save(new_refresh_token)
 
             access_token = result["access_token"]
             _verify_access_token_audience(access_token, self.audience)
