@@ -63,6 +63,7 @@ class ActiveSyncSession:
         self.client = httpx.AsyncClient(timeout=30)
         self._provisioned = False
         self._policy_key: str | None = None
+        self._folder_key: str | None = None
         self._folders: list[MailFolder] | None = None
 
     async def __aenter__(self) -> Self:
@@ -303,6 +304,7 @@ class ActiveSyncSession:
                 )
             )
 
+        self._folder_key = response.findtext("SyncKey")
         self._folders = all_folders
         folders = all_folders
         if mail_only:
@@ -311,3 +313,106 @@ class ActiveSyncSession:
             folders = [f for f in folders if f.parent_folder_id == parent_folder_id]
 
         return MailFolderPage(folders=folders)
+
+    async def save_mail_folder(
+        self,
+        display_name: str,
+        *,
+        parent_folder_id: str | None = None,
+        folder_id: str | None = None,
+    ) -> MailFolder:
+        name = display_name.strip()
+        if not name or "\0" in name:
+            raise ValueError("A valid folder name is required")
+        folders = (await self.list_mail_folders()).folders
+        if not self._folder_key:
+            raise ActiveSyncError("FolderSync returned no SyncKey")
+        fields = [make_element("FolderHierarchy", "SyncKey", self._folder_key)]
+        if folder_id is None:
+            command = "FolderCreate"
+            parent = (
+                await self.resolve_folder_id(parent_folder_id)
+                if parent_folder_id is not None
+                else "0"
+            )
+            if parent != "0" and not any(f.id == parent for f in folders):
+                raise ValueError("Unknown mail parent folder")
+        else:
+            command = "FolderUpdate"
+            folder = next((f for f in folders if f.id == folder_id), None)
+            if not folder or folder.folder_type != 12 or not folder.parent_folder_id:
+                raise ValueError("Only user-created mail folders can be renamed")
+            parent = folder.parent_folder_id
+            fields.append(make_element("FolderHierarchy", "ServerId", folder_id))
+        fields.extend(
+            [
+                make_element("FolderHierarchy", "ParentId", parent),
+                make_element("FolderHierarchy", "DisplayName", name),
+            ]
+        )
+        if folder_id is None:
+            fields.append(make_element("FolderHierarchy", "Type", "12"))
+        response = await self.post_wbxml(
+            command, make_element("FolderHierarchy", command, None, *fields)
+        )
+        if response is None or response.findtext("Status") != "1":
+            status = response.findtext("Status") if response is not None else None
+            raise ActiveSyncError(f"{command} failed with status {status}")
+        self._folders = None
+        result_id = folder_id or response.findtext("ServerId")
+        if not result_id:
+            raise ActiveSyncError("FolderCreate returned no ServerId")
+        return MailFolder(
+            id=result_id, display_name=name, parent_folder_id=parent, folder_type=12
+        )
+
+
+async def sync_command(
+    session: ActiveSyncSession,
+    collection_id: str,
+    command: ET.Element,
+    action: str,
+    *,
+    deletes_as_moves: bool = True,
+) -> ET.Element:
+    sync_key = await session.initial_sync_key(collection_id)
+    request = make_element(
+        "AirSync",
+        "Sync",
+        None,
+        make_element(
+            "AirSync",
+            "Collections",
+            None,
+            make_element(
+                "AirSync",
+                "Collection",
+                None,
+                make_element("AirSync", "SyncKey", sync_key),
+                make_element("AirSync", "CollectionId", collection_id),
+                make_element(
+                    "AirSync",
+                    "DeletesAsMoves",
+                    "1" if deletes_as_moves else "0",
+                ),
+                make_element("AirSync", "WindowSize", "100"),
+                make_element("AirSync", "Commands", None, command),
+            ),
+        ),
+    )
+    response = await session.post_wbxml("Sync", request)
+    if response is None:
+        raise ActiveSyncError(f"{action} returned an empty Sync response")
+
+    root_status = response.findtext("Status")
+    if root_status and root_status != "1":
+        raise ActiveSyncError(f"{action} failed with status {root_status}")
+
+    collection = response.find("Collections/Collection")
+    if collection is None:
+        raise ActiveSyncError(f"{action} response is missing its Collection")
+
+    col_status = collection.findtext("Status")
+    if col_status != "1":
+        raise ActiveSyncError(f"{action} failed with collection status {col_status}")
+    return collection

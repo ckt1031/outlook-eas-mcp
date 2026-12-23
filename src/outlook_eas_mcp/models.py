@@ -41,6 +41,8 @@ class MessageSummary(OutlookBaseModel):
     sender: Recipient | None = None
     to: list[Recipient] = Field(default_factory=list)
     received_at: str | None = None
+    is_flagged: bool | None = None
+    categories: list[str] = Field(default_factory=list)
     is_read: bool | None = None
     is_draft: bool | None = None
     has_attachments: bool | None = None
@@ -132,7 +134,7 @@ class AttachmentUploadResult(OutlookBaseModel):
 
 
 class ActionAccepted(OutlookBaseModel):
-    """Acknowledgement that Exchange accepted a send request."""
+    """Acknowledgement that Exchange accepted a mailbox action."""
 
     status: Literal["accepted"] = "accepted"
     message_id: str | None = None

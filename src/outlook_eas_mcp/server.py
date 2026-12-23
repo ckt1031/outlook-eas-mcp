@@ -13,6 +13,7 @@ from outlook_eas_mcp.models import (
     AttachmentPage,
     AttachmentUploadResult,
     DownloadedAttachment,
+    MailFolder,
     MailFolderPage,
     Message,
     MessagePage,
@@ -34,7 +35,14 @@ _CREATE_ANNOTATIONS = ToolAnnotations(
     idempotent_hint=False,
     open_world_hint=True,
 )
-_SEND_ANNOTATIONS = ToolAnnotations(
+_UPDATE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
+_ACTION_ANNOTATIONS = ToolAnnotations(
     read_only_hint=False,
     destructive_hint=True,
     idempotent_hint=False,
@@ -203,14 +211,7 @@ async def outlook_create_draft(
         )
 
 
-@mcp.tool(
-    annotations=ToolAnnotations(
-        read_only_hint=False,
-        destructive_hint=True,
-        idempotent_hint=True,
-        open_world_hint=True,
-    )
-)
+@mcp.tool(annotations=_UPDATE_ANNOTATIONS)
 async def outlook_update_draft(
     message_id: Annotated[str, Field(min_length=1)],
     to: list[Recipient | str] | None = None,
@@ -253,7 +254,7 @@ async def outlook_add_attachments(
         return await drafts.add_attachments(session, message_id, files)
 
 
-@mcp.tool(annotations=_SEND_ANNOTATIONS)
+@mcp.tool(annotations=_ACTION_ANNOTATIONS)
 async def outlook_send_draft(
     message_id: Annotated[str, Field(min_length=1)],
     attachments: list[str] | None = None,
@@ -275,7 +276,7 @@ async def outlook_send_draft(
         )
 
 
-@mcp.tool(annotations=_SEND_ANNOTATIONS)
+@mcp.tool(annotations=_ACTION_ANNOTATIONS)
 async def outlook_send_email(
     to: Annotated[list[Recipient | str], Field(min_length=1)],
     subject: str,
@@ -305,6 +306,106 @@ async def outlook_send_email(
             attachments=attachments,
             save_to_sent_items=save_to_sent_items,
         )
+
+
+@mcp.tool(annotations=_ACTION_ANNOTATIONS)
+async def outlook_reply_message(
+    message_id: Annotated[str, Field(min_length=1)],
+    body: str,
+    reply_all: bool = False,
+    body_format: Literal["text", "html"] = "text",
+    save_to_sent_items: bool = True,
+) -> ActionAccepted:
+    """Send immediately to Reply-To or sender using a list or search ID.
+    Reply-all includes original To and Cc except the signed-in address, never Bcc.
+    Exchange appends the original message.
+    """
+    async with ActiveSyncSession() as session:
+        return await send.respond_to_message(
+            session,
+            message_id,
+            body,
+            action="reply_all" if reply_all else "reply",
+            body_format=body_format,
+            save_to_sent_items=save_to_sent_items,
+        )
+
+
+@mcp.tool(annotations=_ACTION_ANNOTATIONS)
+async def outlook_forward_message(
+    message_id: Annotated[str, Field(min_length=1)],
+    to: Annotated[list[Recipient | str], Field(min_length=1)],
+    body: str = "",
+    body_format: Literal["text", "html"] = "text",
+    save_to_sent_items: bool = True,
+) -> ActionAccepted:
+    """Immediately forward a listed or searched message including its original attachments."""
+    async with ActiveSyncSession() as session:
+        return await send.respond_to_message(
+            session,
+            message_id,
+            body,
+            action="forward",
+            to=to,
+            body_format=body_format,
+            save_to_sent_items=save_to_sent_items,
+        )
+
+
+@mcp.tool(annotations=_ACTION_ANNOTATIONS)
+async def outlook_move_message(
+    message_id: str, destination_folder_id: str
+) -> ActionAccepted:
+    """Move a message from outlook_list_messages to a folder ID or well-known name.
+    Use the returned message_id after moving. Search IDs are unsupported.
+    """
+    async with ActiveSyncSession() as session:
+        return await messages.move_message(session, message_id, destination_folder_id)
+
+
+@mcp.tool(annotations=_ACTION_ANNOTATIONS)
+async def outlook_delete_message(message_id: str) -> ActionAccepted:
+    """Move a message from outlook_list_messages to Deleted Items. Never purge."""
+    async with ActiveSyncSession() as session:
+        return await messages.move_message(session, message_id, "deleted")
+
+
+@mcp.tool(annotations=_UPDATE_ANNOTATIONS)
+async def outlook_set_message_flags(
+    message_id: str,
+    is_read: bool | None = None,
+    is_flagged: bool | None = None,
+    categories: list[str] | None = None,
+) -> ActionAccepted:
+    """Use an outlook_list_messages ID. Supply exactly one field per call.
+    Set read state, set or clear follow-up, or replace all categories ([] clears).
+    """
+    async with ActiveSyncSession() as session:
+        return await messages.set_message_flags(
+            session,
+            message_id,
+            is_read=is_read,
+            is_flagged=is_flagged,
+            categories=categories,
+        )
+
+
+@mcp.tool(annotations=_CREATE_ANNOTATIONS)
+async def outlook_create_mail_folder(
+    display_name: str, parent_folder_id: str | None = None
+) -> MailFolder:
+    """Create a mail folder at the mailbox root or inside a specified mail folder."""
+    async with ActiveSyncSession() as session:
+        return await session.save_mail_folder(
+            display_name, parent_folder_id=parent_folder_id
+        )
+
+
+@mcp.tool(annotations=_UPDATE_ANNOTATIONS)
+async def outlook_rename_mail_folder(folder_id: str, display_name: str) -> MailFolder:
+    """Rename a user-created mail folder by ID, keeping its current parent."""
+    async with ActiveSyncSession() as session:
+        return await session.save_mail_folder(display_name, folder_id=folder_id)
 
 
 def main() -> None:

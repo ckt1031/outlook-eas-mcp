@@ -25,7 +25,7 @@ from .mime import (
     read_local_attachment,
     sanitize_attachment_filename,
 )
-from .session import ActiveSyncError, ActiveSyncSession
+from .session import ActiveSyncError, ActiveSyncSession, sync_command
 from .wbxml import make_element
 
 
@@ -70,57 +70,6 @@ def _build_draft_application_data(
     return make_element("AirSync", "ApplicationData", None, *children)
 
 
-async def _sync_draft_command(
-    session: ActiveSyncSession,
-    collection_id: str,
-    command: ET.Element,
-    action: str,
-    *,
-    deletes_as_moves: bool = True,
-) -> ET.Element:
-    sync_key = await session.initial_sync_key(collection_id)
-    request = make_element(
-        "AirSync",
-        "Sync",
-        None,
-        make_element(
-            "AirSync",
-            "Collections",
-            None,
-            make_element(
-                "AirSync",
-                "Collection",
-                None,
-                make_element("AirSync", "SyncKey", sync_key),
-                make_element("AirSync", "CollectionId", collection_id),
-                make_element(
-                    "AirSync",
-                    "DeletesAsMoves",
-                    "1" if deletes_as_moves else "0",
-                ),
-                make_element("AirSync", "WindowSize", "100"),
-                make_element("AirSync", "Commands", None, command),
-            ),
-        ),
-    )
-    response = await session.post_wbxml("Sync", request)
-    if response is None:
-        raise ActiveSyncError(f"{action} returned an empty Sync response")
-
-    root_status = response.findtext("Status")
-    if root_status and root_status != "1":
-        raise ActiveSyncError(f"{action} failed with status {root_status}")
-
-    collection = response.find("Collections/Collection")
-    if collection is None:
-        raise ActiveSyncError(f"{action} response is missing its Collection")
-
-    col_status = collection.findtext("Status")
-    if col_status != "1":
-        raise ActiveSyncError(f"{action} failed with collection status {col_status}")
-    return collection
-
-
 async def create_draft(
     session: ActiveSyncSession,
     *,
@@ -153,9 +102,7 @@ async def create_draft(
         make_element("AirSync", "ClientId", str(uuid4())),
         app_data,
     )
-    collection = await _sync_draft_command(
-        session, drafts_id, add_command, "Draft creation"
-    )
+    collection = await sync_command(session, drafts_id, add_command, "Draft creation")
 
     add_resp = collection.find("Responses/Add")
     if add_resp is None:
@@ -240,7 +187,7 @@ async def update_draft(
         make_element("AirSync", "ServerId", server_id),
         app_data,
     )
-    collection = await _sync_draft_command(
+    collection = await sync_command(
         session, collection_id, change_command, "Draft update"
     )
 
@@ -365,7 +312,7 @@ async def add_attachments(
     )
 
     try:
-        collection = await _sync_draft_command(
+        collection = await sync_command(
             session, collection_id, change_command, "Draft attachment upload"
         )
         change_resp = collection.find("Responses/Change")
@@ -413,7 +360,7 @@ async def delete_draft(
         None,
         make_element("AirSync", "ServerId", server_id),
     )
-    collection = await _sync_draft_command(
+    collection = await sync_command(
         session,
         collection_id,
         delete_command,

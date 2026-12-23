@@ -5,6 +5,7 @@ from email.utils import getaddresses
 from typing import Literal
 
 from outlook_eas_mcp.models import (
+    ActionAccepted,
     Message,
     MessageBody,
     MessagePage,
@@ -12,7 +13,7 @@ from outlook_eas_mcp.models import (
     Recipient,
 )
 
-from .session import ActiveSyncError, ActiveSyncSession
+from .session import ActiveSyncError, ActiveSyncSession, sync_command
 from .wbxml import make_element
 
 
@@ -55,6 +56,12 @@ def _parse_message_fields(
         "sender": sender_list[0] if sender_list else None,
         "to": _parse_recipients(properties.findtext("To")),
         "received_at": properties.findtext("DateReceived"),
+        "is_flagged": properties.findtext("Flag/Status") == "2"
+        if properties.find("Flag") is not None
+        else None,
+        "categories": [
+            node.text for node in properties.findall("Categories/Category") if node.text
+        ],
         "is_read": parse_bool_flag(properties.findtext("Read")),
         "is_draft": parse_bool_flag(properties.findtext("IsDraft")),
         "has_attachments": properties.find("Attachments/Attachment") is not None,
@@ -394,3 +401,88 @@ async def get_message(
         message_id=cleaned_id,
         folder_id=folder_id,
     )
+
+
+def split_sync_id(message_id: str) -> tuple[str, str]:
+    folder, _, item = message_id.strip().partition(":")
+    if not folder.strip() or not item.strip() or "\x00" in message_id:
+        raise ValueError(
+            "Use a message ID from outlook_list_messages or outlook_list_drafts"
+        )
+    return folder, item
+
+
+async def move_message(
+    session: ActiveSyncSession, message_id: str, destination_folder_id: str
+) -> ActionAccepted:
+    folder, item = split_sync_id(message_id)
+    await session.ensure_provisioned()
+    destination = await session.resolve_folder_id(destination_folder_id)
+    if destination == folder:
+        raise ValueError("Message is already in the destination folder")
+    request = make_element(
+        "Move",
+        "MoveItems",
+        None,
+        make_element(
+            "Move",
+            "Move",
+            None,
+            make_element("Move", "SrcMsgId", item),
+            make_element("Move", "SrcFldId", folder),
+            make_element("Move", "DstFldId", destination),
+        ),
+    )
+    response = await session.post_wbxml("MoveItems", request)
+    if response is None:
+        raise ActiveSyncError("MoveItems returned an empty response")
+    status = response.findtext("Response/Status") or response.findtext("Status")
+    if status != "3" or response.findtext("Response/SrcMsgId") != item:
+        raise ActiveSyncError(
+            f"MoveItems failed or mismatched source ID (status {status})"
+        )
+    new_id = response.findtext("Response/DstMsgId")
+    return ActionAccepted(message_id=f"{destination}:{new_id}" if new_id else None)
+
+
+async def set_message_flags(
+    session: ActiveSyncSession,
+    message_id: str,
+    *,
+    is_read: bool | None = None,
+    is_flagged: bool | None = None,
+    categories: list[str] | None = None,
+) -> ActionAccepted:
+    folder, item = split_sync_id(message_id)
+    # MS-ASCMD Change guarantees preservation of omitted properties for single-field updates.
+    if sum(value is not None for value in (is_read, is_flagged, categories)) != 1:
+        raise ValueError("Supply exactly one of is_read, is_flagged, or categories")
+    if is_read is not None:
+        field = make_element("Email", "Read", "1" if is_read else "0")
+    elif is_flagged is not None:
+        field = make_element("Email", "Flag")
+        if is_flagged:
+            field.append(make_element("Email", "Status", "2"))
+            field.append(make_element("Email", "FlagType", "Follow up"))
+    else:
+        assert categories is not None
+        field = make_element("Email", "Categories")
+        for category in categories:
+            if not category.strip() or "\x00" in category:
+                raise ValueError("Invalid category name")
+            field.append(make_element("Email", "Category", category.strip()))
+    await session.ensure_provisioned()
+    command = make_element(
+        "AirSync",
+        "Change",
+        None,
+        make_element("AirSync", "ServerId", item),
+        make_element("AirSync", "ApplicationData", None, field),
+    )
+    collection = await sync_command(session, folder, command, "Message update")
+    change = collection.find("Responses/Change")
+    if change is not None and change.findtext("Status") != "1":
+        raise ActiveSyncError(
+            f"Message update failed with item status {change.findtext('Status')}"
+        )
+    return ActionAccepted(message_id=message_id.strip())

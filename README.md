@@ -17,15 +17,22 @@ The server looks for the token in this order.
 2. System keyring
 3. `.env`
 
-## Run checks with [uv](https://docs.astral.sh/uv/)
+## Mail actions
 
-```sh
-uv sync --locked
-uv run --locked ruff check
-uv run --locked ruff format --check
-uv run --locked ty check
-uv run --locked pytest
-```
+Run the local stdio server with `uv run --locked outlook-eas-mcp`. It connects
+to Exchange using the same sign-in as the existing mail tools.
 
-Tests use live Outlook data if you set the token in the environment or `.env`.
-To skip live tests, run `uv run --locked pytest --ignore=tests/test_live.py`.
+| Tool                         | Behavior                                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `outlook_reply_message`      | Send immediately to Reply-To or the sender. Set `reply_all=true` to include To and Cc, excluding the signed-in address and duplicates.  |
+| `outlook_forward_message`    | Send the original message and attachments to `to`, with an optional note in `body`.                                                     |
+| `outlook_set_message_flags`  | Supply one of `is_read`, `is_flagged` (follow-up), or `categories` per call. Categories replace the entire list. Pass `[]` to clear it. |
+| `outlook_move_message`       | Move to a folder ID or well-known name such as `inbox`.                                                                                 |
+| `outlook_delete_message`     | Move to Deleted Items. Messages already there cannot be purged with this tool.                                                          |
+| `outlook_create_mail_folder` | Create a folder at the root or under `parent_folder_id`.                                                                                |
+| `outlook_rename_mail_folder` | Rename a user-created mail folder without changing its parent.                                                                          |
+
+Reply and forward accept IDs from list or search. For flags, move, and delete,
+use the exact ID from `outlook_list_messages` in the source folder. After moving
+or deleting a message, use the returned `message_id` or list the destination
+folder again if Exchange omitted the new ID.
