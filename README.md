@@ -1,6 +1,18 @@
 # outlook-eas-mcp
 
-Use Outlook mail from an MCP client.
+I built this MCP server so my AI agents could work with my HKUST email.
+
+At HKUST, I could only access my email through official clients. When I registered my own
+app in Microsoft Entra ID, even read-only access (`Mail.Read`) needed admin
+approval. I asked, but I rarely heard back.
+
+HKUST cited security concerns. I get that, but I think I should still be able
+to read my own email through an API.
+
+So I built a server that signs in with the client ID of Microsoft's official
+Outlook mobile app and uses Exchange ActiveSync for mail. This let me give my
+agents access without waiting for approval for my own app. Your organization's
+policies may still restrict access.
 
 ## Supported versions
 
@@ -77,3 +89,11 @@ These tools send mail immediately.
 For replies and forwards, use a message ID from a list or search.
 To move, delete, or flag a message, use its ID from `outlook_list_messages` in the current folder.
 After a move or deletion, use the new `message_id` or list the destination folder again.
+
+## License
+
+This project uses the [Apache License 2.0](LICENSE).
+
+## References and thanks
+
+Thanks to hstern for sharing [activesync-mcp](https://github.com/hstern/activesync-mcp).
