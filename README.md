@@ -1,38 +1,79 @@
-# outlook-mcp
+# outlook-eas-mcp
 
-Use Outlook with MCP via Exchange ActiveSync.
+Use Outlook mail from an MCP client.
 
-## Sign in
+## Supported versions
 
-```sh
-uv run --locked python -m outlook_eas_mcp.login
-```
+- Exchange ActiveSync 16.1
+- Python 3.11.10 or later
+- FastMCP 4.1.0 or later
+
+## Setup
+
+Run these commands from the project folder with `uv`.
+
+1. Sign in to Outlook.
+
+   ```sh
+   uv run --locked python -m outlook_eas_mcp.login
+   ```
+
+2. Use this command in your MCP client to start the local server over stdio.
+
+   ```sh
+   uv run --locked outlook-eas-mcp
+   ```
 
 Sign-in saves your refresh token in the system keyring (Keychain on macOS).
 If no keyring is available, it asks before saving the token as plain text in `.env`.
 
-The server looks for the token in this order.
+The server checks `OUTLOOK_MICROSOFT_REFRESH_TOKEN` in your environment first,
+then the system keyring, then `.env`.
 
-1. `OUTLOOK_MICROSOFT_REFRESH_TOKEN` in the environment
-2. System keyring
-3. `.env`
+## Tools
 
-## Mail actions
+### Read mail
 
-Run the local stdio server with `uv run --locked outlook-eas-mcp`. It connects
-to Exchange using the same sign-in as the existing mail tools.
+| Tool | What it does |
+| --- | --- |
+| `outlook_get_profile` | Show the signed-in user's profile. |
+| `outlook_list_mail_folders` | List folders and their IDs. |
+| `outlook_list_messages` | List message summaries in a folder. |
+| `outlook_search_messages` | Find messages by text. |
+| `outlook_get_message` | Read a full message and see who received it. |
+| `outlook_list_attachments` | Show attachment details without downloading files. |
+| `outlook_fetch_attachment` | Download an attachment to a temporary folder on the server. |
 
-| Tool                         | Behavior                                                                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `outlook_reply_message`      | Send immediately to Reply-To or the sender. Set `reply_all=true` to include To and Cc, excluding the signed-in address and duplicates.  |
-| `outlook_forward_message`    | Send the original message and attachments to `to`, with an optional note in `body`.                                                     |
-| `outlook_set_message_flags`  | Supply one of `is_read`, `is_flagged` (follow-up), or `categories` per call. Categories replace the entire list. Pass `[]` to clear it. |
-| `outlook_move_message`       | Move to a folder ID or well-known name such as `inbox`.                                                                                 |
-| `outlook_delete_message`     | Move to Deleted Items. Messages already there cannot be purged with this tool.                                                          |
-| `outlook_create_mail_folder` | Create a folder at the root or under `parent_folder_id`.                                                                                |
-| `outlook_rename_mail_folder` | Rename a user-created mail folder without changing its parent.                                                                          |
+### Work with drafts
 
-Reply and forward accept IDs from list or search. For flags, move, and delete,
-use the exact ID from `outlook_list_messages` in the source folder. After moving
-or deleting a message, use the returned `message_id` or list the destination
-folder again if Exchange omitted the new ID.
+| Tool | What it does |
+| --- | --- |
+| `outlook_list_drafts` | List saved drafts. |
+| `outlook_create_draft` | Save a new draft for review. |
+| `outlook_update_draft` | Edit a saved draft. |
+| `outlook_add_attachments` | Attach local files to a saved draft. |
+
+### Send mail
+
+These tools send mail immediately.
+
+| Tool | What it does |
+| --- | --- |
+| `outlook_send_draft` | Send a saved draft and remove it from Drafts. |
+| `outlook_send_email` | Send a new email. |
+| `outlook_reply_message` | Reply to a message. Set `reply_all=true` to reply to all. |
+| `outlook_forward_message` | Forward a message with its attachments and an optional note. |
+
+### Organize mail
+
+| Tool | What it does |
+| --- | --- |
+| `outlook_move_message` | Move a message to a folder by ID or a name like `inbox`. |
+| `outlook_delete_message` | Move a message to Deleted Items. You can't permanently delete it with this tool. |
+| `outlook_set_message_flags` | Change read status, set a follow-up flag, or replace all categories. Change one at a time. Use `[]` to clear categories. |
+| `outlook_create_mail_folder` | Create a folder or subfolder. |
+| `outlook_rename_mail_folder` | Rename a folder you created. |
+
+For replies and forwards, use a message ID from a list or search.
+To move, delete, or flag a message, use its ID from `outlook_list_messages` in the current folder.
+After a move or deletion, use the new `message_id` or list the destination folder again.
